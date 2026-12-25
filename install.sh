@@ -1,111 +1,85 @@
 #!/bin/bash
-set -e
+set -euo pipefail
 
-echo "ServerHub Agent Direct Installer (PEP 668 Compatible)"
-echo "===================================================="
+AGENT_VERSION="2.0.0"
+DEB_NAME="serverhub-agent_${AGENT_VERSION}.deb"
+DEB_URL="https://raw.githubusercontent.com/7Stockapp/serverhub_dev/main/pool/${DEB_NAME}"
+DEB_SHA256="abda1e5b1d39a79bb97804ac0b2882a0d16d26f4970cdf5812dfd9c1fcf06d6f"
 
-# Check if running as root
-if [ "$EUID" -ne 0 ]; then
-  echo "Please run as root"
+echo "ServerHub Agent Installer (v${AGENT_VERSION})"
+echo "=============================================="
+
+if [ "${EUID}" -ne 0 ]; then
+  echo "Error: Please run as root (e.g. sudo ./install.sh)"
   exit 1
 fi
 
-# Check if USER_KEY is already set as an environment variable
-if [ -z "$USER_KEY" ]; then
-  # If not set, prompt for user key
-  echo ""
-  echo "Please enter your ServerHub User Key:"
-  read -p "> " USER_KEY
+USER_KEY="${USER_KEY:-${SERVERHUB_USER_KEY:-}}"
 
-  if [ -z "$USER_KEY" ]; then
-    echo "Error: User Key is required. Please run the installer again with a valid key."
-    echo "You can also set it as an environment variable: USER_KEY=your-key curl -sSL ... | sudo -E bash"
+if [ -s /etc/serverhub/agent.json ]; then
+  echo "Existing ServerHub agent enrollment detected (/etc/serverhub/agent.json); preserving token on upgrade."
+elif [ -z "${USER_KEY}" ] && ! grep -qs '^USER_KEY=.' /etc/serverhub/config 2>/dev/null; then
+  echo ""
+  echo "Please enter your ServerHub Connect Key (USER_KEY):"
+  if [ -t 0 ]; then
+    read -r -s -p "> " USER_KEY
+    echo ""
+  else
+    read -r USER_KEY || true
+  fi
+
+  if [ -z "${USER_KEY}" ]; then
+    echo "Error: USER_KEY is required."
+    echo "Example: USER_KEY=your-key sudo -E bash -c \"\$(curl -sSL https://raw.githubusercontent.com/7Stockapp/serverhub_dev/main/install.sh)\""
     exit 1
   fi
-else
-  echo "Using provided USER_KEY from environment variable"
 fi
 
-# Create temporary directory
 TEMP_DIR=$(mktemp -d)
-cd "$TEMP_DIR"
+trap 'rm -rf "${TEMP_DIR}"' EXIT
 
-# Download the agent package (PEP 668 compatible version)
-echo "Downloading serverhub-agent (PEP 668 compatible)..."
-wget -q https://raw.githubusercontent.com/7Stockapp/serverhub_dev/main/pool/serverhub-agent_1.0.3.deb -O serverhub-agent_1.0.3.deb
+echo "Installing required system dependencies..."
+apt-get update -qq
+DEBIAN_FRONTEND=noninteractive apt-get install -y -qq python3 python3-venv ca-certificates systemd
 
-if [ ! -f serverhub-agent_1.0.3.deb ]; then
-  echo "Error: Failed to download serverhub-agent_1.0.3.deb"
+echo "Downloading ${DEB_NAME}..."
+if command -v curl >/dev/null 2>&1; then
+  curl -fsSL "${DEB_URL}" -o "${TEMP_DIR}/${DEB_NAME}"
+elif command -v wget >/dev/null 2>&1; then
+  wget -q "${DEB_URL}" -O "${TEMP_DIR}/${DEB_NAME}"
+else
+  echo "Error: curl or wget is required."
   exit 1
 fi
 
-# Install dependencies with error handling (PEP 668 compatible)
-echo "Installing dependencies (PEP 668 compatible)..."
-# Try with --allow-insecure-repositories first
-apt-get update --allow-insecure-repositories || apt-get update || true
-
-# Install PEP 668 compatible dependencies
-echo "Installing Python dependencies via apt packages..."
-apt-get install -y python3 python3-psutil python3-websockets python3-requests python3-dateutil systemd || {
-  echo "Warning: Couldn't install all dependencies through apt, attempting critical ones directly"
-  # Attempt to install only if not already installed
-  command -v python3 >/dev/null || apt-get install -y python3
-  command -v python3-psutil >/dev/null || apt-get install -y python3-psutil
-  command -v python3-websockets >/dev/null || apt-get install -y python3-websockets
-  command -v python3-requests >/dev/null || apt-get install -y python3-requests
-  command -v python3-dateutil >/dev/null || apt-get install -y python3-dateutil
-}
-
-# Install the package
-echo "Installing serverhub-agent..."
-dpkg -i serverhub-agent_1.0.3.deb || true
-
-# Fix any dependency issues
-apt-get install -f -y || true
-
-# Create configuration directory and file
-echo "Creating configuration..."
-mkdir -p /etc/serverhub
-cat > /etc/serverhub/config << EOF
-USER_KEY=$USER_KEY
-EOF
-chmod 644 /etc/serverhub/config
-
-# Reload systemd to recognize the new service
-systemctl daemon-reload
-
-# Verify installation
-if systemctl is-active --quiet serverhub.service; then
-  echo "ServerHub agent installed and running!"
-  echo "Service status:"
-  systemctl status serverhub.service --no-pager
-else
-  echo "Starting serverhub service..."
-  systemctl start serverhub.service || true
-  sleep 2
-  if systemctl is-active --quiet serverhub.service; then
-    echo "ServerHub agent installed and running!"
-    echo "Service status:"
-    systemctl status serverhub.service --no-pager
-  else
-    echo "Warning: Service not running. Checking logs..."
-    journalctl -u serverhub.service --no-pager -n 20
-    echo ""
-    echo "Checking if the package was installed successfully:"
-    dpkg -l | grep serverhub
-    echo ""
-    echo "Your configuration has been saved to /etc/serverhub/config"
-  fi
+echo "Verifying package checksum..."
+ACTUAL_SHA256=$(sha256sum "${TEMP_DIR}/${DEB_NAME}" | awk '{print $1}')
+if [ "${ACTUAL_SHA256}" != "${DEB_SHA256}" ]; then
+  echo "Error: SHA-256 verification failed!"
+  echo "Expected: ${DEB_SHA256}"
+  echo "Actual:   ${ACTUAL_SHA256}"
+  exit 1
 fi
 
-# Cleanup
-echo "Cleaning up..."
-cd
-rm -rf "$TEMP_DIR"
+# Write USER_KEY with strict permissions before package postinst starts the service.
+install -d -m 0700 -o root -g root /etc/serverhub
+if [ -n "${USER_KEY}" ] && [ ! -s /etc/serverhub/agent.json ]; then
+  umask 077
+  printf 'USER_KEY=%s\n' "${USER_KEY}" > /etc/serverhub/config
+  chmod 0600 /etc/serverhub/config
+fi
 
-echo ""
-echo "Installation completed!"
-echo "User key has been saved to /etc/serverhub/config"
-echo "To check service status at any time, run: systemctl status serverhub.service"
-echo ""
-echo "Note: This version is compatible with Ubuntu 24.04+ PEP 668 restrictions" 
+echo "Installing serverhub-agent v${AGENT_VERSION}..."
+dpkg -i "${TEMP_DIR}/${DEB_NAME}" || apt-get install -f -y
+
+sleep 2
+if systemctl is-active --quiet serverhub.service; then
+  echo ""
+  echo "ServerHub agent v${AGENT_VERSION} installed and running!"
+  systemctl status serverhub.service --no-pager -n 10 || true
+else
+  echo ""
+  echo "Warning: serverhub.service is not active yet. Check logs with:"
+  echo "  journalctl -u serverhub.service -n 50 --no-pager"
+  exit 1
+fi

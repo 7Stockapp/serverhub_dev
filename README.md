@@ -46,9 +46,10 @@ echo "deb [trusted=yes] https://raw.githubusercontent.com/7Stockapp/serverhub_de
 sudo apt update --allow-insecure-repositories
 sudo apt install -y serverhub-agent --allow-unauthenticated
 
-# After installation, set your User Key
-sudo mkdir -p /etc/serverhub
-echo "USER_KEY=your-key-here" | sudo tee /etc/serverhub/config
+# After installation, set your User Key (0600 permissions)
+sudo install -d -m 0700 /etc/serverhub
+printf 'USER_KEY=your-key-here\n' | sudo tee /etc/serverhub/config >/dev/null
+sudo chmod 600 /etc/serverhub/config
 sudo systemctl restart serverhub.service
 ```
 
@@ -105,15 +106,16 @@ If you encounter any issues:
      wget https://raw.githubusercontent.com/7Stockapp/serverhub_dev/main/pool/serverhub-agent.deb
      
      # Install dependencies and the package
-     sudo apt install -y python3 python3-pip systemd
+     sudo apt install -y python3 python3-venv ca-certificates systemd
      sudo dpkg -i serverhub-agent.deb
      sudo apt install -f -y
      
-     # Create configuration with your user key
-     sudo mkdir -p /etc/serverhub
-     echo "USER_KEY=your-key-here" | sudo tee /etc/serverhub/config
+     # Create configuration with your user key (0600 permissions)
+     sudo install -d -m 0700 /etc/serverhub
+     printf 'USER_KEY=your-key-here\n' | sudo tee /etc/serverhub/config >/dev/null
+     sudo chmod 600 /etc/serverhub/config
      
-     # Start the service
+     # Start the service (exchanges USER_KEY for a per-server token in /etc/serverhub/agent.json)
      sudo systemctl daemon-reload
      sudo systemctl restart serverhub.service
      ```

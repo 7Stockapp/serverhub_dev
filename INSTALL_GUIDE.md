@@ -49,7 +49,7 @@ wget https://raw.githubusercontent.com/7Stockapp/serverhub_dev/main/pool/serverh
 
 # Install dependencies and the package
 sudo apt update
-sudo apt install -y python3 python3-pip systemd
+sudo apt install -y python3 python3-venv ca-certificates systemd
 sudo dpkg -i serverhub-agent.deb
 sudo apt install -f -y  # Fix any dependency issues
 ```

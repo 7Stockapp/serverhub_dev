@@ -1,0 +1,16 @@
+Package: serverhub-agent
+Version: 2.0.0
+Architecture: all
+Maintainer: 7stock.app
+Depends: python3 (>= 3.9), python3-venv, ca-certificates, systemd
+Filename: pool/serverhub-agent_2.0.0.deb
+Size: 11148
+MD5sum: 1f955e8a4789463c3d4f93b2c6b17a1e
+SHA1: 55577260fab222d702cb26aa59b4ed2a92df6757
+SHA256: abda1e5b1d39a79bb97804ac0b2882a0d16d26f4970cdf5812dfd9c1fcf06d6f
+Section: utils
+Priority: optional
+Description: ServerHub monitoring agent
+ Reports server metrics over TLS WebSocket (wss://) using a per-server token
+ and executes signed service control commands.
+
